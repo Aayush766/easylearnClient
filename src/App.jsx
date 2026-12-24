@@ -23,6 +23,7 @@ import TrainerAttendance from "./trainer/TrainerAttendance";
 import TrainerMessages from "./trainer/TrainerMessages";
 import { Assessments, Courses, Profile, Results, Support, UploadPage } from "./trainer/TrainerPages";
 import CertificateTemplates from "./admin/CertificateTemplates";
+import StudentHomeEditor from "./admin/StudentHomeEditor";
 import { BrandingProvider } from "./context/BrandingContext";
 
 function App() {
@@ -36,6 +37,7 @@ function App() {
         {/* Authentication */}
         <Route path="/login/:portal" element={<LoginPage />} />
         <Route path="/admin/certificate-templates" element={<RequireAuth roles={["ADMIN", "SUPER_ADMIN"]}><CertificateTemplates /></RequireAuth>} />
+        <Route path="/super-admin/student-home" element={<RequireAuth roles={["SUPER_ADMIN"]}><StudentHomeEditor /></RequireAuth>} />
 
         {/* ================= STUDENT ================= */}
      <Route path="/student" element={<RequireAuth roles={["LEARNER"]}><StudentDashboard /></RequireAuth>} />

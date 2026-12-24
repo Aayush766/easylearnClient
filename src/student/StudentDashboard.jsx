@@ -1,4 +1,4 @@
-import React from "react";
+﻿import React from "react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import StudentLayout from "./StudentLayout";
@@ -43,7 +43,7 @@ function Donut({ value, size = 90 }) {
   );
 }
 
-function DashboardHero({ progress }) {
+function DashboardHero({ progress, content = {} }) {
   const { user } = useAuth();
   const status = progress >= 75 ? "On Track" : progress > 0 ? "In Progress" : "Get Started";
   return (
@@ -52,18 +52,18 @@ function DashboardHero({ progress }) {
       <div className="vibe-hero__copy">
         <div className="vibe-badge">
           <Sparkles size={13} />
-          <span>Pro Learner Mode</span>
+          <span>{content.heroEyebrow || "Pro Learner Mode"}</span>
         </div>
-        <h1>Good Evening, <b>{user?.name?.split(" ")[0] || "Learner"}</b> <span className="wave">👋</span></h1>
-        <h2>Keep pushing boundaries. Code. Design. Conquer.</h2>
-        <p>“Discipline today creates opportunities tomorrow.”</p>
+        <h1>Good Evening, <b>{user?.name?.split(" ")[0] || "Learner"}</b> <span className="wave">ðŸ‘‹</span></h1>
+        <h2>{content.heroTitle || "Keep pushing boundaries. Code. Design. Conquer."}</h2>
+        <p>“{content.heroQuote || "Discipline today creates opportunities tomorrow."}”</p>
       </div>
 
       <div className="vibe-hero__person">
-        <img src={herostudent} alt="Student Hero" />
+        <img src={content.heroImage || herostudent} alt="Student Hero" />
         <div className="vibe-hero__scribble">
           Same<br />Skills<br />
-          <b>Brighter<br />Future ✨</b>
+          <b>Brighter<br />Future âœ¨</b>
         </div>
       </div>
 
@@ -146,7 +146,7 @@ function TodayPlan() {
           <span className="plan-icon blue"><CalendarDays size={16} /></span>
           <p>
             <b>UI/UX Design - Live Class</b>
-            <small><span className="live-badge">LIVE</span> 10:00 AM – 11:00 AM</small>
+            <small><span className="live-badge">LIVE</span> 10:00 AM â€“ 11:00 AM</small>
           </p>
         </div>
         <div className="vibe-plan__item">
@@ -223,7 +223,7 @@ function ProgressPanel({ progress, completedLessons, totalLessons, attempts = []
           <div className="progress-row">
             <span className="mini blue"><Trophy /></span>
             <b>Average Score</b>
-            <strong>{average == null ? "—" : `${average}%`}</strong>
+            <strong>{average == null ? "â€”" : `${average}%`}</strong>
           </div>
           <div className="progress-row">
             <span className="mini purple"><Clock3 /></span>
@@ -268,6 +268,7 @@ function QuickLinks() {
 }
 
 export default function StudentDashboard() {
+  const [homeContent, setHomeContent] = useState({ sections: ["hero", "stats", "courses", "progress", "achievement", "quickLinks", "banner", "streak"] });
   const [dashboard, setDashboard] = useState(null);
   const [enrolledCourses, setEnrolledCourses] = useState([]);
   const [progressData, setProgressData] = useState(null);
@@ -293,68 +294,35 @@ export default function StudentDashboard() {
     api.get("/api/attendance", { params: { limit: 1 } }).then((result) => { if (active) setAttendance(result); }).catch(() => {});
     return () => { active = false; };
   }, []);
+  useEffect(() => {
+    let active = true;
+    api.get("/api/student-home").then((result) => { if (active && result?.content) setHomeContent(result.content); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
   const visibleCourses = enrolledCourses.filter((course) => courseFilter === "all" || (courseFilter === "progress" ? course.progress < 100 : course.progress >= 100));
+  const renderSection = (section) => {
+    if (section === "hero") return <DashboardHero key={section} progress={overallProgress} content={homeContent} />;
+    if (section === "stats") return <section key={section} className="student-stats"><Stat icon={Play} value={dashboard?.summary?.enrolledCourses ?? "â€”"} title="Enrolled Courses" subtitle="Your active programs" tone="blue" /><Stat icon={BarChart3} value={completedLessons} title="Lessons Done" subtitle="Across enrolled courses" tone="emerald" /><Stat icon={Clock3} value={Math.floor((progressData?.summary?.trackedLearningSeconds || 0) / 3600)} title="Hours Learned" subtitle="Tracked course learning time" tone="purple" /><Stat icon={Trophy} value={dashboard?.summary?.certificates ?? "â€”"} title="Certificates" subtitle="Verified badges" tone="amber" /><Stat icon={ClipboardCheck} value={attendance?.total ?? "?"} title="Attendance sessions" subtitle={`${attendance?.summary?.PRESENT || 0} present / ${attendance?.summary?.ABSENT || 0} absent`} tone="blue" /></section>;
+    if (section === "courses") return <section key={section} className="student-section"><header className="student-section__head"><h2>My Courses</h2><div className="student-course-tabs">{[["all", `All Courses (${enrolledCourses.length})`], ["progress", `In Progress (${enrolledCourses.filter((course) => course.progress < 100).length})`], ["completed", `Completed (${enrolledCourses.filter((course) => course.progress >= 100).length})`]].map(([key, label]) => <button type="button" key={key} className={courseFilter === key ? "active" : ""} onClick={() => setCourseFilter(key)}>{label}</button>)}</div></header><div className="student-course-grid">{visibleCourses.map((course) => <CourseCard key={course.id} course={course} />)}{!visibleCourses.length && <p>{enrolledCourses.length ? "No courses in this group yet." : "No enrolled courses yet."}</p>}</div></section>;
+    if (section === "progress") return <ProgressPanel key={section} progress={overallProgress} completedLessons={completedLessons} totalLessons={totalLessons} attempts={attempts} trackedLearningSeconds={progressData?.summary?.trackedLearningSeconds || 0} />;
+    if (section === "achievement") return <Achievement key={section} certificates={dashboard?.summary?.certificates || 0} />;
+    if (section === "quickLinks") return <QuickLinks key={section} />;
+    if (section === "banner") return <section key={section} className="student-bottom-banner"><img src={homeContent.bannerImage || bottombanner} alt="Inspirational Banner" /><div className="banner-overlay"><h4>{homeContent.bannerTitle || "Small daily wins build massive results."}</h4><p>{homeContent.bannerText || "Keep grinding, your future self will thank you."}</p></div></section>;
+    if (section === "streak") return <Streak key={section} streak={progressData?.streak} />;
+    return null;
+  };
   return (
     <StudentLayout>
       <div className="student-page">
-        <DashboardHero progress={overallProgress} />
-
-        <section className="student-stats">
-          <Stat icon={Play} value={dashboard?.summary?.enrolledCourses ?? "—"} title="Enrolled Courses" subtitle="Your active programs" tone="blue" />
-          <Stat icon={BarChart3} value={enrolledCourses.reduce((total, course) => total + course.completedLessons, 0)} title="Lessons Done" subtitle="Across enrolled courses" tone="emerald" />
-          <Stat icon={Clock3} value={Math.floor((progressData?.summary?.trackedLearningSeconds || 0) / 3600)} title="Hours Learned" subtitle="Tracked course learning time" tone="purple" />
-          <Stat icon={Trophy} value={dashboard?.summary?.certificates ?? "—"} title="Certificates" subtitle="Verified badges" tone="amber" />
-          <Stat icon={ClipboardCheck} value={attendance?.total ?? "?"} title="Attendance sessions" subtitle={(attendance?.summary?.PRESENT || 0) + " present / " + (attendance?.summary?.ABSENT || 0) + " absent"} tone="blue" />
+        <section className="student-home-blocks">
+          {(homeContent.sections || []).map((section, index) => <div className={`student-home-block student-home-block--${section}`} key={`${section}-${index}`}>{renderSection(section)}</div>)}
         </section>
-
-        <section className="student-content">
-          <div className="student-main-column">
-            <section className="student-section">
-              <header className="student-section__head">
-                <h2>My Courses</h2>
-                <div className="student-course-tabs">
-                  {[["all", `All Courses (${enrolledCourses.length})`], ["progress", `In Progress (${enrolledCourses.filter((course) => course.progress < 100).length})`], ["completed", `Completed (${enrolledCourses.filter((course) => course.progress >= 100).length})`]].map(([key, label]) => <button type="button" key={key} className={courseFilter === key ? "active" : ""} onClick={() => setCourseFilter(key)}>{label}</button>)}
-                </div>
-              </header>
-
-              <div className="student-course-grid">
-                {visibleCourses.map(course => <CourseCard key={course.id} course={course} />)}
-                {!visibleCourses.length && <p>{enrolledCourses.length ? "No courses in this group yet." : "No enrolled courses yet."}</p>}
-              </div>
-            </section>
-
-            <section className="student-lower-grid">
-              <ProgressPanel progress={overallProgress} completedLessons={completedLessons} totalLessons={totalLessons} attempts={attempts} trackedLearningSeconds={progressData?.summary?.trackedLearningSeconds || 0} />
-              <Achievement certificates={dashboard?.summary?.certificates || 0} />
-              <QuickLinks />
-            </section>
-
-            <section className="student-bottom-banner">
-              <img src={bottombanner} alt="Inspirational Banner" />
-              <div className="banner-overlay">
-                <h4>Small daily wins build massive results.</h4>
-                <p>Keep grinding, your future self will thank you.</p>
-              </div>
-            </section>
-          </div>
-
-          <div className="student-right-column">
-            {/* <TodayPlan /> */}
-            <Streak streak={progressData?.streak} />
-          </div>
-        </section>
-
         <footer className="student-footer">
-          <span>© 2026 Prime Easy Learn Training Institute. All rights reserved.</span>
-          <div className="footer-links">
-            <a href="#privacy">Privacy</a>
-            <i>•</i>
-            <a href="#terms">Terms</a>
-            <i>•</i>
-            <a href="#help">Help</a>
-          </div>
+          <span>{homeContent.footerText || "© 2026 Prime Easy Learn Training Institute. All rights reserved."}</span>
+          <div className="footer-links">{(homeContent.footerLinks || []).map((link, index) => <a href={typeof link.url === "string" && (link.url.startsWith("/") && !link.url.startsWith("//") || /^https:\/\//i.test(link.url)) ? link.url : "#"} key={`${link.label}-${index}`}>{link.label}</a>)}</div>
         </footer>
       </div>
     </StudentLayout>
   );
 }
+

@@ -38,6 +38,10 @@
   background-color: var(--bg-light);
 }
 
+.student-home-blocks { display: flex; flex-direction: column; gap: 20px; }
+.student-home-block { display: contents; }
+.student-home-block--streak { max-width: 100%; }
+
 .student-page *,
 .student-page *::before,
 .student-page *::after {

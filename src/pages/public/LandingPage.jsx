@@ -58,6 +58,8 @@ import avatarSneha from "../../public/assets/landing/avatar-sneha.png";
    COURSES
    ========================================================= */
 
+const defaultSectionOrder = ["hero", "stats", "courses", "trainer", "videos", "testimonials", "why", "finalCta"];
+
 const courses = [
   {
     category: "Development",
@@ -160,17 +162,17 @@ const testimonials = [
    STAT COMPONENT
    ========================================================= */
 
-function Stat({ icon: Icon, value, label, sub }) {
+function Stat({ icon: Icon, value, label, sub, cmsPath }) {
   return (
-    <div className="pel-stat">
+    <div className="pel-stat" data-cms-path={cmsPath ? JSON.stringify(cmsPath) : undefined} data-cms-kind={cmsPath ? "section" : undefined} data-cms-label={`${label || "Stat"} card`}>
       <span className="pel-stat__icon">
         <Icon size={25} strokeWidth={2.3} />
       </span>
 
       <div>
-        <strong>{value}</strong>
-        <b>{label}</b>
-        <small>{sub}</small>
+        <strong data-cms-path={cmsPath ? JSON.stringify([...cmsPath, "value"]) : undefined} data-cms-kind="text" data-cms-label="Statistic value">{value}</strong>
+        <b data-cms-path={cmsPath ? JSON.stringify([...cmsPath, "label"]) : undefined} data-cms-kind="text" data-cms-label="Statistic label">{label}</b>
+        <small data-cms-path={cmsPath ? JSON.stringify([...cmsPath, "sub"]) : undefined} data-cms-kind="text" data-cms-label="Statistic supporting text">{sub}</small>
       </div>
     </div>
   );
@@ -184,6 +186,8 @@ function LandingPage() {
   const location = useLocation();
   const { content: publishedCms } = useBranding();
   const [previewCms, setPreviewCms] = useState(null);
+  const [visualEditMode, setVisualEditMode] = useState(false);
+  const [selectedVisualPath, setSelectedVisualPath] = useState(null);
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -205,6 +209,15 @@ function LandingPage() {
       if (event.source !== window.parent || event.origin !== targetOrigin || event.data?.key !== previewKey) return;
       if (event.data.type === "PEL_LANDING_PREVIEW_DRAFT" && event.data.content && typeof event.data.content === "object") setPreviewCms(event.data.content);
       if (event.data.type === "PEL_LANDING_PREVIEW_DEFAULT") setPreviewCms({});
+      if (event.data.type === "PEL_LANDING_EDITOR_MODE") setVisualEditMode(Boolean(event.data.enabled));
+      if (event.data.type === "PEL_LANDING_SELECTED_PATH") setSelectedVisualPath(JSON.stringify(event.data.path || []));
+      if (event.data.type === "PEL_LANDING_ELEMENT_UPDATE" && Array.isArray(event.data.path)) setPreviewCms((current) => {
+        const next = structuredClone(current || publishedCms || {});
+        let target = next;
+        for (const key of event.data.path.slice(0, -1)) { if (target[key] == null) target[key] = typeof event.data.path[0] === "number" ? [] : {}; target = target[key]; }
+        if (event.data.path.length) target[event.data.path.at(-1)] = event.data.value;
+        return next;
+      });
       if (event.data.type === "PEL_LANDING_PREVIEW_PUBLISHED") {
         api.get("/api/landing").then((result) => setPreviewCms(result?.content || {})).catch(() => setPreviewCms(null));
       }
@@ -212,13 +225,58 @@ function LandingPage() {
     window.addEventListener("message", receivePreview);
     window.parent.postMessage({ type: "PEL_LANDING_PREVIEW_READY", key: previewKey }, targetOrigin);
     return () => window.removeEventListener("message", receivePreview);
-  }, [location.search]);
+  }, [location.search, publishedCms]);
 
   const cms = previewCms ?? publishedCms;
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (params.get("pelPreview") !== "1" || params.get("pelEditor") !== "1" || window.parent === window) return undefined;
+    const parentOrigin = params.get("parentOrigin");
+    const previewKey = params.get("previewKey");
+    if (!parentOrigin || !previewKey) return undefined;
+    let targetOrigin;
+    try { targetOrigin = new URL(parentOrigin).origin; } catch { return undefined; }
+    const selectElement = (event) => {
+      if (!visualEditMode) return;
+      const element = event.target.closest("[data-cms-path]");
+      if (!element) return;
+      event.preventDefault(); event.stopPropagation();
+      let path;
+      try { path = JSON.parse(element.dataset.cmsPath); } catch { return; }
+      const value = path.reduce((current, key) => current?.[key], cms);
+      setSelectedVisualPath(JSON.stringify(path));
+      window.parent.postMessage({ type: "PEL_LANDING_ELEMENT_SELECTED", key: previewKey, path, label: element.dataset.cmsLabel || "Page element", kind: element.dataset.cmsKind || "text", value }, targetOrigin);
+    };
+    document.addEventListener("click", selectElement, true);
+    return () => document.removeEventListener("click", selectElement, true);
+  }, [location.search, visualEditMode, cms]);
+  useEffect(() => {
+    document.body.classList.toggle("pel-visual-edit-mode", visualEditMode);
+    document.querySelectorAll("[data-cms-path]").forEach((element) => { element.dataset.cmsSelected = element.dataset.cmsPath === selectedVisualPath ? "true" : "false"; });
+    return () => document.body.classList.remove("pel-visual-edit-mode");
+  }, [visualEditMode, selectedVisualPath, cms]);
+  useEffect(() => {
+    if (cms.pageTitle) document.title = cms.pageTitle;
+    if (cms.metaDescription) {
+      let description = document.querySelector('meta[name="description"]');
+      if (!description) { description = document.createElement("meta"); description.name = "description"; document.head.appendChild(description); }
+      description.content = cms.metaDescription;
+    }
+  }, [cms.pageTitle, cms.metaDescription]);
   const visibleCourses = cms.courses?.length ? cms.courses.map((item) => ({ ...item, image: item.image?.url || item.image })) : courses;
-  const visibleVideos = cms.videos?.length ? cms.videos.map((item) => [item.title, item.duration, item.thumbnail?.url || item.thumbnail || item.image?.url || item.image || videoWeb]) : videos;
+  const visibleVideos = cms.videos?.length ? cms.videos.map((item) => ({ ...item, image: item.thumbnail?.url || item.thumbnail || item.image?.url || item.image || videoWeb })) : videos.map(([title, duration, image]) => ({ title, duration, image }));
   const visibleTestimonials = cms.testimonials?.length ? cms.testimonials.map((item) => ({ ...item, avatar: item.avatar?.url || item.avatar || item.image?.url || item.image, text: item.text || item.quote, course: item.course || item.role })) : testimonials;
-  if (Array.isArray(cms.sections)) return <EditableLanding cms={cms} />;
+  const visibleStats = cms.stats?.length ? cms.stats : [{ value: "5,000+", label: "Students Trained", sub: "Growing every day" }, { value: "40+", label: "Courses", sub: "Across in-demand domains" }, { value: "25+", label: "Expert Trainers", sub: "Industry professionals" }, { value: "95%", label: "Completion Rate", sub: "Our learners succeed" }];
+  const visibleHeaderNav = cms.headerNav?.length ? cms.headerNav : [{ label: "Home", url: "#top" }, { label: "Courses", url: "#courses" }, { label: "About Us", url: "#about" }, { label: "Success Stories", url: "#stories" }, { label: "Resources", url: "#resources" }, { label: "Contact", url: "#contact" }];
+  const visibleHeaderButtons = cms.headerButtons?.length ? cms.headerButtons : [{ label: "Login as Student", url: "/login/student", style: "student" }, { label: "Login as Trainer", url: "/login/trainer", style: "trainer" }, { label: "Enroll Now", url: "/login/student", style: "enroll" }];
+  const visibleBenefits = cms.heroBenefits?.length ? cms.heroBenefits : [{ label: "Job Ready Skills" }, { label: "Learn from Experts" }, { label: "Flexible Learning" }, { label: "Lifetime Support" }];
+  const visibleWhyItems = cms.whyItems?.length ? cms.whyItems : [];
+  const visibleFooterNav = cms.footerNav?.length ? cms.footerNav : [{ label: "Home", url: "#top" }, { label: "About Us", url: "#about" }, { label: "Success Stories", url: "#stories" }, { label: "Resources", url: "#resources" }, { label: "Contact", url: "#contact" }];
+  const visibleFooterCourses = cms.footerCourses?.length ? cms.footerCourses : [];
+  const visibleSocialLinks = cms.socialLinks?.length ? cms.socialLinks : [];
+  const sectionOrder = Array.isArray(cms.sectionOrder) ? cms.sectionOrder : defaultSectionOrder;
+  const sectionPosition = key => sectionOrder.indexOf(key) < 0 ? defaultSectionOrder.indexOf(key) : sectionOrder.indexOf(key);
+  if (cms.layoutMode === "blocks" && Array.isArray(cms.sections)) return <EditableLanding cms={cms} />;
   return (
     <div className="pel-page" style={{ "--pel-blue": cms.primaryColor || "#0068b7", "--pel-blue-dark": cms.primaryColor || "#00539a", "--pel-orange": cms.accentColor || "#ff7a00", "--pel-orange-2": cms.accentColor || "#ff8a00", "--pel-text": cms.textColor || "#0c1420", "--pel-soft": cms.backgroundColor || "#f5faff" }}>
 
@@ -230,42 +288,20 @@ function LandingPage() {
         <div className="pel-container pel-header__inner">
 
           <Link className="pel-brand" to="/">
-            {cms.logo?.url ? <img className="pel-brand__custom-logo" src={cms.logo.url} alt={cms.organization || "Brand"} /> : <span className="pel-brand__mark">
+            {cms.logo?.url ? <img data-cms-path={JSON.stringify(["logo", "url"])} data-cms-kind="image" data-cms-label="Header logo" className="pel-brand__custom-logo" src={cms.logo.url} alt={cms.organization || "Brand"} /> : <span className="pel-brand__mark" data-cms-path={JSON.stringify(["logo", "url"])} data-cms-kind="image" data-cms-label="Header logo">
               <span className="pel-brand__dot" />
               <span className="pel-brand__arc" />
             </span>}
 
             <span className="pel-brand__copy">
-              <strong>{cms.brandFirst || "Prime"}</strong>
-              <b>{cms.brandSecond || "Easy Learn"}</b>
-              <small>{cms.organization || "Training Institute"}</small>
+              <strong data-cms-path={JSON.stringify(["brandFirst"])} data-cms-kind="text" data-cms-label="Brand name">{cms.brandFirst || "Prime"}</strong>
+              <b data-cms-path={JSON.stringify(["brandSecond"])} data-cms-kind="text" data-cms-label="Brand name second line">{cms.brandSecond || "Easy Learn"}</b>
+              <small data-cms-path={JSON.stringify(["organization"])} data-cms-kind="text" data-cms-label="Organization name">{cms.organization || "Training Institute"}</small>
             </span>
           </Link>
 
           <nav className="pel-nav">
-            <a className="active" href="#">
-              Home
-            </a>
-
-            <a href="#courses">
-              Courses
-            </a>
-
-            <a href="#about">
-              About Us
-            </a>
-
-            <a href="#stories">
-              Success Stories
-            </a>
-
-            <a href="#resources">
-              Resources
-            </a>
-
-            <a href="#contact">
-              Contact
-            </a>
+            {visibleHeaderNav.map((item, index) => <a className={index === 0 ? "active" : ""} data-cms-path={JSON.stringify(["headerNav", index, "url"])} data-cms-kind="url" data-cms-label={`Navigation ${index + 1} URL`} href={item.url || "#"} key={`${item.label}-${index}`}><span data-cms-path={JSON.stringify(["headerNav", index, "label"])} data-cms-kind="text" data-cms-label={`Navigation ${index + 1} label`}>{item.label}</span></a>)}
           </nav>
 
           <div className="pel-header-actions">
@@ -277,26 +313,7 @@ function LandingPage() {
               <Search size={18} />
             </button>
 
-            <Link
-              className="pel-login pel-login--student"
-              to="/login/student"
-            >
-              Login as Student
-            </Link>
-
-            <Link
-              className="pel-login pel-login--trainer"
-              to="/login/trainer"
-            >
-              Login as Trainer
-            </Link>
-
-            <Link
-              className="pel-enroll"
-              to="/login/student"
-            >
-              Enroll Now
-            </Link>
+            {visibleHeaderButtons.map((button, index) => <a key={`${button.style}-${index}`} data-cms-path={JSON.stringify(["headerButtons", index, "url"])} data-cms-kind="url" data-cms-label={`${button.label} URL`} className={button.style === "enroll" ? "pel-enroll" : `pel-login pel-login--${button.style || "student"}`} href={button.url || "/login/student"}><span data-cms-path={JSON.stringify(["headerButtons", index, "label"])} data-cms-kind="text" data-cms-label={`${button.label} text`}>{button.label}</span></a>)}
 
           </div>
 
@@ -310,13 +327,13 @@ function LandingPage() {
         </div>
       </header>
 
-      <main>
+      <main style={{ display: "flex", flexDirection: "column" }}>
 
         {/* =====================================================
             HERO
             ===================================================== */}
 
-       <section className="pel-hero">
+       <section className="pel-hero" data-section-key="hero" style={{ order: sectionPosition("hero") }} data-cms-path={JSON.stringify(["heroDescription"])} data-cms-kind="textarea" data-cms-label="Hero section description">
   <div className="pel-hero-bg-shape pel-hero-bg-shape--left" />
   <div className="pel-hero-bg-shape pel-hero-bg-shape--main" />
   <div className="pel-hero-bg-shape pel-hero-bg-shape--right" />
@@ -346,50 +363,29 @@ function LandingPage() {
        ========================= */}
     <div className="pel-hero__copy">
 
-      <span className="pel-pill">
+      <span className="pel-pill" data-cms-path={JSON.stringify(["heroEyebrow"])} data-cms-kind="text" data-cms-label="Hero eyebrow">
         {cms.heroEyebrow || "SKILLS TODAY ? BETTER TOMORROW"}
       </span>
 
-      <h1>
+      <h1 data-cms-path={JSON.stringify(["heroTitle"])} data-cms-kind="text" data-cms-label="Hero title">
         {cms.heroTitle || "Learn Skills."}
         <br />
-        <span>
+        <span data-cms-path={JSON.stringify(["heroAccent"])} data-cms-kind="text" data-cms-label="Hero accent">
           {cms.heroAccent || "Build Your Future."}
         </span>
       </h1>
 
-      <p>{cms.heroDescription || "Practical training, industry-focused learning and real opportunities ? all in one place."}</p>
+      <p data-cms-path={JSON.stringify(["heroDescription"])} data-cms-kind="textarea" data-cms-label="Hero description">{cms.heroDescription || "Practical training, industry-focused learning and real opportunities ? all in one place."}</p>
 
-      <div className="pel-benefits">
-
-        <span>
-          <CheckCircle2 />
-          Job Ready Skills
-        </span>
-
-        <span>
-          <CheckCircle2 />
-          Learn from Experts
-        </span>
-
-        <span>
-          <CheckCircle2 />
-          Flexible Learning
-        </span>
-
-        <span>
-          <CheckCircle2 />
-          Lifetime Support
-        </span>
-
-      </div>
+      <div className="pel-benefits">{visibleBenefits.map((benefit, index) => <span key={`${benefit.label}-${index}`} data-cms-path={JSON.stringify(["heroBenefits", index, "label"])} data-cms-kind="text" data-cms-label={`Hero benefit ${index + 1}`}><CheckCircle2 />{benefit.label}</span>)}</div>
 
       <div className="pel-hero-actions">
 
-        <a className="pel-btn pel-btn--orange" href={cms.heroButtonUrl || "/login/student"}>{cms.heroButtonLabel || "Explore Courses"}<ArrowRight size={17} /></a>
+        <a className="pel-btn pel-btn--orange" data-cms-path={JSON.stringify(["heroButtonUrl"])} data-cms-kind="url" data-cms-label="Hero button URL" href={cms.heroButtonUrl || "/login/student"}><span data-cms-path={JSON.stringify(["heroButtonLabel"])} data-cms-kind="text" data-cms-label="Hero button text">{cms.heroButtonLabel || "Explore Courses"}</span><ArrowRight size={17} /></a>
 
         <a
           className="pel-btn pel-btn--outline"
+          data-cms-path={JSON.stringify(["heroSecondaryButtonUrl"])} data-cms-kind="url" data-cms-label="Second hero button URL"
           href={cms.heroSecondaryButtonUrl || "#resources"}
         >
           <span className="pel-play">
@@ -399,7 +395,7 @@ function LandingPage() {
             />
           </span>
 
-          {cms.heroSecondaryButtonLabel || "Watch Introduction"}
+          <span data-cms-path={JSON.stringify(["heroSecondaryButtonLabel"])} data-cms-kind="text" data-cms-label="Second hero button text">{cms.heroSecondaryButtonLabel || "Watch Introduction"}</span>
         </a>
 
       </div>
@@ -416,18 +412,14 @@ function LandingPage() {
       <div className="pel-hero-orange-card" />
 
       {/* Main information card */}
-      <div className="pel-hero-main-card">
+      <div className="pel-hero-main-card" data-cms-path={JSON.stringify(["heroFeatureTitle"])} data-cms-kind="text" data-cms-label="Hero visual card">
 
         <h3>
-          Real Skills
-          <br />
-          Real Opportunities
+          <span data-cms-path={JSON.stringify(["heroFeatureTitle"])} data-cms-kind="text" data-cms-label="Hero visual heading">{cms.heroFeatureTitle || "Real Skills. Real Opportunities."}</span>
         </h3>
 
         <p>
-          - Learn from industry experts
-          <br />
-          and build a career you love.
+          <span data-cms-path={JSON.stringify(["heroFeatureDescription"])} data-cms-kind="textarea" data-cms-label="Hero visual description">{cms.heroFeatureDescription || "Learn from industry experts and build a career you love."}</span>
         </p>
 
       </div>
@@ -435,6 +427,7 @@ function LandingPage() {
 
       {/* Main person */}
       <img
+        data-cms-path={JSON.stringify(["heroImage"])} data-cms-kind="image" data-cms-label="Hero image"
         className="pel-hero-person"
         src={cms.heroImage?.url || cms.heroImage || heroVisual}
         alt="Prime Easy Learn training"
@@ -461,7 +454,7 @@ function LandingPage() {
         <strong>
           Trusted by
           <br />
-          <b>5,000+</b>
+          <b data-cms-path={JSON.stringify(["trustedLearnerCount"])} data-cms-kind="text" data-cms-label="Trusted learner count">{cms.trustedLearnerCount || "5,000+"}</b>
           <br />
           Learners
         </strong>
@@ -481,25 +474,25 @@ function LandingPage() {
       {/* Benefits floating card */}
       <div className="pel-hero-feature-card">
 
-        <div className="pel-hero-feature">
+        <div className="pel-hero-feature" data-cms-path={JSON.stringify(["heroVisualFeatures", 0, "label"])} data-cms-kind="text" data-cms-label="Hero feature one">
           <span>
             <Users size={15} />
           </span>
-          <b>Practical Training</b>
+          <b>{cms.heroVisualFeatures?.[0]?.label || "Practical Training"}</b>
         </div>
 
-        <div className="pel-hero-feature">
+        <div className="pel-hero-feature" data-cms-path={JSON.stringify(["heroVisualFeatures", 1, "label"])} data-cms-kind="text" data-cms-label="Hero feature two">
           <span>
             <Laptop size={15} />
           </span>
-          <b>Live Projects</b>
+          <b>{cms.heroVisualFeatures?.[1]?.label || "Live Projects"}</b>
         </div>
 
-        <div className="pel-hero-feature">
+        <div className="pel-hero-feature" data-cms-path={JSON.stringify(["heroVisualFeatures", 2, "label"])} data-cms-kind="text" data-cms-label="Hero feature three">
           <span>
             <BriefcaseBusiness size={15} />
           </span>
-          <b>Career Support</b>
+          <b>{cms.heroVisualFeatures?.[2]?.label || "Career Support"}</b>
         </div>
 
       </div>
@@ -513,37 +506,9 @@ function LandingPage() {
             STATS
             ===================================================== */}
 
-        <section className="pel-stats-wrap">
+        <section className="pel-stats-wrap" data-section-key="stats" style={{ order: sectionPosition("stats") }} data-cms-path={JSON.stringify(["stats"])} data-cms-kind="section" data-cms-label="Statistics section">
           <div className="pel-container pel-stats">
-
-            <Stat
-              icon={GraduationCap}
-              value="5,000+"
-              label="Students Trained"
-              sub="Growing every day"
-            />
-
-            <Stat
-              icon={BookOpen}
-              value="40+"
-              label="Courses"
-              sub="Across in-demand domains"
-            />
-
-            <Stat
-              icon={Users}
-              value="25+"
-              label="Expert Trainers"
-              sub="Industry professionals"
-            />
-
-            <Stat
-              icon={BarChart3}
-              value="95%"
-              label="Completion Rate"
-              sub="Our learners succeed"
-            />
-
+            {visibleStats.map((stat, index) => <Stat key={`${stat.label}-${index}`} cmsPath={["stats", index]} icon={[GraduationCap, BookOpen, Users, BarChart3][index % 4]} value={stat.value} label={stat.label} sub={stat.sub} />)}
           </div>
         </section>
 
@@ -552,19 +517,20 @@ function LandingPage() {
             ===================================================== */}
 
         <section
-          className="pel-section pel-courses"
+          className="pel-section pel-courses" data-section-key="courses" style={{ order: sectionPosition("courses") }}
           id="courses"
+          data-cms-path={JSON.stringify(["courses"])} data-cms-kind="section" data-cms-label="Course section"
         >
           <div className="pel-container">
 
             <div className="pel-section-head">
 
               <h2>
-                <span>{cms.coursesEyebrow || "Newly Launched"}</span> {cms.coursesTitle || "Courses"}
+                <span data-cms-path={JSON.stringify(["coursesEyebrow"])} data-cms-kind="text" data-cms-label="Course eyebrow">{cms.coursesEyebrow || "Newly Launched"}</span> <span data-cms-path={JSON.stringify(["coursesTitle"])} data-cms-kind="text" data-cms-label="Courses heading">{cms.coursesTitle || "Courses"}</span>
               </h2>
 
-              <a href="#courses">
-                View All Courses
+              <a data-cms-path={JSON.stringify(["coursesActionUrl"])} data-cms-kind="url" data-cms-label="View all courses URL" href={cms.coursesActionUrl || "#courses"}>
+                <span data-cms-path={JSON.stringify(["coursesActionLabel"])} data-cms-kind="text" data-cms-label="View all courses text">{cms.coursesActionLabel || "View All Courses"}</span>
                 <ArrowRight size={15} />
               </a>
 
@@ -576,16 +542,18 @@ function LandingPage() {
                 <article
                   className="pel-course-card"
                   key={course.title}
+                  data-cms-path={JSON.stringify(["courses", visibleCourses.indexOf(course)])} data-cms-kind="section" data-cms-label={`${course.title || "Course"} card`}
                 >
 
                   <div className="pel-course-image">
 
                     <img
+                      data-cms-path={JSON.stringify(["courses", visibleCourses.indexOf(course), "image"])} data-cms-kind="image" data-cms-label="Course image"
                       src={course.image || course.thumbnail?.url || courseWeb}
                       alt={course.title}
                     />
 
-                    <span>
+                    <span data-cms-path={JSON.stringify(["courses", visibleCourses.indexOf(course), "category"])} data-cms-kind="text" data-cms-label="Course category">
                       {course.category}
                     </span>
 
@@ -593,22 +561,22 @@ function LandingPage() {
 
                   <div className="pel-course-body">
 
-                    <h3>
+                    <h3 data-cms-path={JSON.stringify(["courses", visibleCourses.indexOf(course), "title"])} data-cms-kind="text" data-cms-label="Course title">
                       {course.title}
                     </h3>
 
-                    <p>
+                    <p data-cms-path={JSON.stringify(["courses", visibleCourses.indexOf(course), "description"])} data-cms-kind="textarea" data-cms-label="Course description">
                       {course.description}
                     </p>
 
                     <div className="pel-course-meta">
 
-                      <span>
+                      <span data-cms-path={JSON.stringify(["courses", visibleCourses.indexOf(course), "meta"])} data-cms-kind="text" data-cms-label="Course duration">
                         <Clock3 size={14} />
                         {course.meta}
                       </span>
 
-                      <span className="rating">
+                      <span className="rating" data-cms-path={JSON.stringify(["courses", visibleCourses.indexOf(course), "rating"])} data-cms-kind="text" data-cms-label="Course rating">
                         <Star
                           size={14}
                           fill="currentColor"
@@ -616,19 +584,20 @@ function LandingPage() {
                         {course.rating}
                       </span>
 
-                      <strong>
+                      <strong data-cms-path={JSON.stringify(["courses", visibleCourses.indexOf(course), "price"])} data-cms-kind="text" data-cms-label="Course price">
                         {course.price}
                       </strong>
 
                     </div>
 
-                    <Link
+                    <a
                       className="pel-course-btn"
-                      to="/login/student"
+                      href={course.url || course.ctaHref || "/login/student"}
+                      data-cms-path={JSON.stringify(["courses", visibleCourses.indexOf(course), "url"])} data-cms-kind="url" data-cms-label="Course button URL"
                     >
-                      View Course
+                      <span data-cms-path={JSON.stringify(["courses", visibleCourses.indexOf(course), "ctaText"])} data-cms-kind="text" data-cms-label="Course button text">{course.ctaText || "View Course"}</span>
                       <ArrowRight size={14} />
-                    </Link>
+                    </a>
 
                   </div>
 
@@ -644,39 +613,36 @@ function LandingPage() {
             ===================================================== */}
 
         <section
-          className="pel-trainer"
+          className="pel-trainer" data-section-key="trainer" style={{ order: sectionPosition("trainer") }}
           id="about"
+          data-cms-path={JSON.stringify(["trainerDescription"])} data-cms-kind="textarea" data-cms-label="Trainer section description"
         >
           <div className="pel-container pel-trainer__grid">
 
             <div className="pel-trainer__image">
 
               <img
-                src={trainerVisual}
-                alt="Prime Easy Learn trainer"
+                data-cms-path={JSON.stringify(["trainerImage"])} data-cms-kind="image" data-cms-label="Trainer image"
+                src={cms.trainerImage?.url || cms.trainerImage || trainerVisual}
+                alt={cms.trainerImageAlt || "Prime Easy Learn trainer"}
               />
 
             </div>
 
             <div className="pel-trainer__copy">
 
-              <span className="pel-mini-label">
-                MEET YOUR TRAINER
+              <span className="pel-mini-label" data-cms-path={JSON.stringify(["trainerEyebrow"])} data-cms-kind="text" data-cms-label="Trainer eyebrow">
+                {cms.trainerEyebrow || "MEET YOUR TRAINER"}
               </span>
 
               <h2>
-                Learn From{" "}
-                <span>
-                  Experience
+                <span data-cms-path={JSON.stringify(["trainerTitle"])} data-cms-kind="text" data-cms-label="Trainer heading">{cms.trainerTitle || "Learn From"}</span>{" "}
+                <span data-cms-path={JSON.stringify(["trainerAccent"])} data-cms-kind="text" data-cms-label="Trainer heading accent">
+                  {cms.trainerAccent || "Experience"}
                 </span>
               </h2>
 
-              <p>
-                With years of industry experience and a passion
-                for teaching, our trainer has helped thousands
-                of learners build successful careers in tech
-                and digital skills.
-              </p>
+              <p data-cms-path={JSON.stringify(["trainerDescription"])} data-cms-kind="textarea" data-cms-label="Trainer description">{cms.trainerDescription || "With years of industry experience and a passion for teaching, our trainer has helped thousands of learners build successful careers in tech and digital skills."}</p>
 
               <div className="pel-trainer-stats">
 
@@ -684,9 +650,9 @@ function LandingPage() {
                   <Clock3 />
 
                   <b>
-                    8+
+                    <span data-cms-path={JSON.stringify(["trainerExperience"])} data-cms-kind="text" data-cms-label="Experience number">{cms.trainerExperience || "8+"}</span>
                     <small>
-                      Years of Experience
+                      <span data-cms-path={JSON.stringify(["trainerExperienceLabel"])} data-cms-kind="text" data-cms-label="Experience label">{cms.trainerExperienceLabel || "Years of Experience"}</span>
                     </small>
                   </b>
                 </span>
@@ -695,9 +661,9 @@ function LandingPage() {
                   <Users />
 
                   <b>
-                    5,000+
+                    <span data-cms-path={JSON.stringify(["trainerStudents"])} data-cms-kind="text" data-cms-label="Student count">{cms.trainerStudents || "5,000+"}</span>
                     <small>
-                      Students Trained
+                      <span data-cms-path={JSON.stringify(["trainerStudentsLabel"])} data-cms-kind="text" data-cms-label="Student count label">{cms.trainerStudentsLabel || "Students Trained"}</span>
                     </small>
                   </b>
                 </span>
@@ -706,33 +672,31 @@ function LandingPage() {
                   <BriefcaseBusiness />
 
                   <b>
-                    Industry
+                    <span data-cms-path={JSON.stringify(["trainerIndustry"])} data-cms-kind="text" data-cms-label="Industry value">{cms.trainerIndustry || "Industry"}</span>
                     <small>
-                      Professional
+                      <span data-cms-path={JSON.stringify(["trainerIndustryLabel"])} data-cms-kind="text" data-cms-label="Industry label">{cms.trainerIndustryLabel || "Professional"}</span>
                     </small>
                   </b>
                 </span>
 
               </div>
 
-              <Link
+              <a
                 className="pel-btn pel-btn--orange"
-                to="/login/student"
+                href={cms.trainerCtaUrl || "/login/student"}
+                data-cms-path={JSON.stringify(["trainerCtaUrl"])} data-cms-kind="url" data-cms-label="Trainer button URL"
               >
-                Know More
+                <span data-cms-path={JSON.stringify(["trainerCtaLabel"])} data-cms-kind="text" data-cms-label="Trainer button text">{cms.trainerCtaLabel || "Know More"}</span>
                 <ArrowRight size={17} />
-              </Link>
+              </a>
 
             </div>
 
-            <div className="pel-quote">
+            <div className="pel-quote" data-cms-path={JSON.stringify(["trainerQuote"])} data-cms-kind="textarea" data-cms-label="Trainer quote">
 
               <span>“</span>
 
-              <p>
-                "My goal is to make quality education accessible
-                to everyone and help you achieve your career dreams."
-              </p>
+              <p>{cms.trainerQuote || "My goal is to make quality education accessible to everyone and help you achieve your career dreams."}</p>
 
               <i>
                 — Trainer
@@ -748,18 +712,19 @@ function LandingPage() {
             ===================================================== */}
 
         <section
-          className="pel-section pel-videos"
+          className="pel-section pel-videos" data-section-key="videos" style={{ order: sectionPosition("videos") }}
           id="resources"
+          data-cms-path={JSON.stringify(["videos"])} data-cms-kind="section" data-cms-label="Video resources section"
         >
           <div className="pel-container">
 
             <div className="pel-section-head pel-section-head--video">
 
               <h2>
-                {cms.videosTitle || "Watch & Learn"}
+                <span data-cms-path={JSON.stringify(["videosTitle"])} data-cms-kind="text" data-cms-label="Video section heading">{cms.videosTitle || "Watch & Learn"}</span>
 
                 <small>
-                  {cms.videosDescription || "Explore our videos, tutorials and success stories."}
+                  <span data-cms-path={JSON.stringify(["videosDescription"])} data-cms-kind="textarea" data-cms-label="Video section description">{cms.videosDescription || "Explore our videos, tutorials and success stories."}</span>
                 </small>
               </h2>
 
@@ -773,26 +738,28 @@ function LandingPage() {
             <div className="pel-video-grid">
 
               {visibleVideos.map(
-                ([title, duration, image], i) => (
+                (video, i) => (
                   <article
                     className={
                       i === 0
                         ? "pel-video pel-video--large"
                         : "pel-video"
                     }
-                    key={title}
+                    key={video.title}
+                    data-cms-path={JSON.stringify(["videos", i])} data-cms-kind="section" data-cms-label={`${video.title || "Video"} card`}
                   >
 
                     <img
-                      src={image}
-                      alt={title}
+                      data-cms-path={JSON.stringify(["videos", i, "thumbnail"])} data-cms-kind="image" data-cms-label="Video thumbnail"
+                      src={video.image}
+                      alt={video.title}
                     />
 
                     <div className="pel-video-overlay">
 
                       {i === 0 && (
                         <strong>
-                          {title}
+                          <span data-cms-path={JSON.stringify(["videos", i, "title"])} data-cms-kind="text" data-cms-label="Video title">{video.title}</span>
                         </strong>
                       )}
 
@@ -804,14 +771,14 @@ function LandingPage() {
                       </span>
 
                       <small>
-                        {duration}
+                        <span data-cms-path={JSON.stringify(["videos", i, "duration"])} data-cms-kind="text" data-cms-label="Video duration">{video.duration}</span>
                       </small>
 
                     </div>
 
                     {i !== 0 && (
                       <b>
-                        {title}
+                        <span data-cms-path={JSON.stringify(["videos", i, "title"])} data-cms-kind="text" data-cms-label="Video title">{video.title}</span>
                       </b>
                     )}
 
@@ -828,8 +795,9 @@ function LandingPage() {
             ===================================================== */}
 
         <section
-          className="pel-section pel-stories"
+          className="pel-section pel-stories" data-section-key="testimonials" style={{ order: sectionPosition("testimonials") }}
           id="stories"
+          data-cms-path={JSON.stringify(["testimonials"])} data-cms-kind="section" data-cms-label="Student stories section"
         >
           <div className="pel-container">
 
@@ -838,37 +806,39 @@ function LandingPage() {
               <div>
 
                 <h2>
-                  <span>{cms.testimonialsTitle || "What Our Students Say"}</span>
+                  <span data-cms-path={JSON.stringify(["testimonialsTitle"])} data-cms-kind="text" data-cms-label="Stories heading">{cms.testimonialsTitle || "What Our Students Say"}</span>
                 </h2>
 
                 <p>
-                  {cms.testimonialsDescription || "Real stories. Real growth. Real careers."}
+                  <span data-cms-path={JSON.stringify(["testimonialsDescription"])} data-cms-kind="textarea" data-cms-label="Stories description">{cms.testimonialsDescription || "Real stories. Real growth. Real careers."}</span>
                 </p>
 
               </div>
 
             </div>
 
-            <div className="pel-testimonials">
+            <div className="pel-testimonials" data-cms-path={JSON.stringify(["testimonials"])} data-cms-kind="section" data-cms-label="Student stories section">
 
               {visibleTestimonials.map((item) => (
                 <article
                   className="pel-testimonial"
                   key={item.name}
+                  data-cms-path={JSON.stringify(["testimonials", visibleTestimonials.indexOf(item)])} data-cms-kind="section" data-cms-label={`${item.name || "Student story"} card`}
                 >
 
                   <img
+                    data-cms-path={JSON.stringify(["testimonials", visibleTestimonials.indexOf(item), "image"])} data-cms-kind="image" data-cms-label="Student photo"
                     src={item.avatar || avatarPriya}
                     alt={item.name}
                   />
 
                   <div>
 
-                    <h3>
+                    <h3 data-cms-path={JSON.stringify(["testimonials", visibleTestimonials.indexOf(item), "name"])} data-cms-kind="text" data-cms-label="Student name">
                       {item.name}
                     </h3>
 
-                    <span>
+                    <span data-cms-path={JSON.stringify(["testimonials", visibleTestimonials.indexOf(item), "role"])} data-cms-kind="text" data-cms-label="Course or role">
                       {item.course}
                     </span>
 
@@ -876,7 +846,7 @@ function LandingPage() {
                       ★★★★★
                     </div>
 
-                    <p>
+                    <p data-cms-path={JSON.stringify(["testimonials", visibleTestimonials.indexOf(item), "quote"])} data-cms-kind="textarea" data-cms-label="Student testimonial">
                       “{item.text}”
                     </p>
 
@@ -899,20 +869,21 @@ function LandingPage() {
             ===================================================== */}
 
         <section
-          className="pel-section pel-why"
+          className="pel-section pel-why" data-section-key="why" style={{ order: sectionPosition("why") }}
           id="why"
+          data-cms-path={JSON.stringify(["whyItems"])} data-cms-kind="section" data-cms-label="Why choose section"
         >
           <div className="pel-container">
 
             <div className="pel-section-head">
 
               <h2>
-                <span>Why Choose</span>{" "}
-                Prime Easy Learn?
+                <span data-cms-path={JSON.stringify(["whyEyebrow"])} data-cms-kind="text" data-cms-label="Why section eyebrow">{cms.whyEyebrow || "Why Choose"}</span>{" "}
+                <span data-cms-path={JSON.stringify(["whyTitle"])} data-cms-kind="text" data-cms-label="Why section heading">{cms.whyTitle || "Prime Easy Learn?"}</span>
               </h2>
 
-              <a href="#contact">
-                More Than Learning. A Brighter Future.
+              <a data-cms-path={JSON.stringify(["whyActionUrl"])} data-cms-kind="url" data-cms-label="Why section link URL" href={cms.whyActionUrl || "#contact"}>
+                <span data-cms-path={JSON.stringify(["whyActionLabel"])} data-cms-kind="text" data-cms-label="Why section link text">{cms.whyActionLabel || "More Than Learning. A Brighter Future."}</span>
                 <ArrowRight size={15} />
               </a>
 
@@ -920,60 +891,7 @@ function LandingPage() {
 
             <div className="pel-why-grid">
 
-              {[
-                [
-                  Laptop,
-                  "Live Practical Training",
-                  "Learn by doing real projects",
-                ],
-                [
-                  FolderKanban,
-                  "Industry Projects",
-                  "Build a strong portfolio",
-                ],
-                [
-                  Users,
-                  "Expert Trainers",
-                  "Learn from industry experts",
-                ],
-                [
-                  Award,
-                  "Certificates",
-                  "Get certified & stand out",
-                ],
-                [
-                  BriefcaseBusiness,
-                  "Placement Guidance",
-                  "Career support & opportunities",
-                ],
-                [
-                  Clock3,
-                  "Flexible Learning",
-                  "Learn at your own pace",
-                ],
-              ].map(
-                ([Icon, title, text]) => (
-                  <article key={title}>
-
-                    <span>
-                      <Icon size={23} />
-                    </span>
-
-                    <div>
-
-                      <b>
-                        {title}
-                      </b>
-
-                      <small>
-                        {text}
-                      </small>
-
-                    </div>
-
-                  </article>
-                )
-              )}
+              {visibleWhyItems.map((item, index) => { const Icon = [Laptop, FolderKanban, Users, Award, BriefcaseBusiness, Clock3][index % 6]; return <article key={`${item.title}-${index}`} data-cms-path={JSON.stringify(["whyItems", index])} data-cms-kind="section" data-cms-label={`${item.title || "Benefit"} card`}><span><Icon size={23} /></span><div><b data-cms-path={JSON.stringify(["whyItems", index, "title"])} data-cms-kind="text" data-cms-label="Benefit heading">{item.title}</b><small data-cms-path={JSON.stringify(["whyItems", index, "description"])} data-cms-kind="text" data-cms-label="Benefit description">{item.description}</small></div></article>; })}
 
             </div>
           </div>
@@ -984,8 +902,9 @@ function LandingPage() {
             ===================================================== */}
 
         <section
-          className="pel-final-cta"
+          className="pel-final-cta" data-section-key="finalCta" style={{ order: sectionPosition("finalCta") }}
           id="contact"
+          data-cms-path={JSON.stringify(["finalCtaTitle"])} data-cms-kind="section" data-cms-label="Final call to action section"
         >
           <div className="pel-container">
 
@@ -995,33 +914,34 @@ function LandingPage() {
 
             <div>
 
-              <h2>
-                Ready to start learning?
+              <h2 data-cms-path={JSON.stringify(["finalCtaTitle"])} data-cms-kind="text" data-cms-label="Final call to action heading">
+                {cms.finalCtaTitle || "Ready to start learning?"}
               </h2>
 
-              <p>
-                Join thousands of learners and take the
-                next step towards your dream career.
+              <p data-cms-path={JSON.stringify(["finalCtaDescription"])} data-cms-kind="textarea" data-cms-label="Final call to action text">
+                {cms.finalCtaDescription || "Join thousands of learners and take the next step towards your dream career."}
               </p>
 
             </div>
 
             <div className="pel-final-actions">
 
-              <Link
+              <a
                 className="pel-btn pel-btn--orange"
-                to="/login/student"
+                href={cms.finalCtaButtonUrl || "/login/student"}
+                data-cms-path={JSON.stringify(["finalCtaButtonUrl"])} data-cms-kind="url" data-cms-label="Final button URL"
               >
-                Browse All Courses
+                <span data-cms-path={JSON.stringify(["finalCtaButtonLabel"])} data-cms-kind="text" data-cms-label="Final button text">{cms.finalCtaButtonLabel || "Browse All Courses"}</span>
                 <ArrowRight size={16} />
-              </Link>
+              </a>
 
-              <Link
+              <a
                 className="pel-btn pel-btn--outline"
-                to="/login/student"
+                href={cms.finalCtaLoginUrl || "/login/student"}
+                data-cms-path={JSON.stringify(["finalCtaLoginUrl"])} data-cms-kind="url" data-cms-label="Final login URL"
               >
-                Login as Student
-              </Link>
+                <span data-cms-path={JSON.stringify(["finalCtaLoginLabel"])} data-cms-kind="text" data-cms-label="Final login button text">{cms.finalCtaLoginLabel || "Login as Student"}</span>
+              </a>
 
             </div>
 
@@ -1051,14 +971,13 @@ function LandingPage() {
           <div className="pel-footer-brand">
 
             <img
+              data-cms-path={JSON.stringify(["logo", "url"])} data-cms-kind="image" data-cms-label="Footer logo"
               src={cms.logo?.url || logoReference}
-              alt="Prime Easy Learn"
+              alt={cms.organization || "Prime Easy Learn"}
             />
 
-            <p>
-              Empowering learners with practical skills,
-              <br />
-              expert training and real opportunities.
+            <p data-cms-path={JSON.stringify(["footerBrandDescription"])} data-cms-kind="textarea" data-cms-label="Footer brand description">
+              {cms.footerBrandDescription || "Empowering learners with practical skills, expert training and real opportunities."}
             </p>
 
           </div>
@@ -1069,25 +988,7 @@ function LandingPage() {
               Quick Links
             </h4>
 
-            <a href="#">
-              Home
-            </a>
-
-            <a href="#about">
-              About Us
-            </a>
-
-            <a href="#stories">
-              Success Stories
-            </a>
-
-            <a href="#resources">
-              Resources
-            </a>
-
-            <a href="#contact">
-              Contact
-            </a>
+            {visibleFooterNav.map((item, index) => <a href={item.url || "#"} key={`${item.label}-${index}`} data-cms-path={JSON.stringify(["footerNav", index, "url"])} data-cms-kind="url" data-cms-label="Footer navigation URL"><span data-cms-path={JSON.stringify(["footerNav", index, "label"])} data-cms-kind="text" data-cms-label="Footer navigation label">{item.label}</span></a>)}
 
           </div>
 
@@ -1097,25 +998,7 @@ function LandingPage() {
               Popular Courses
             </h4>
 
-            <a href="#courses">
-              Web Development
-            </a>
-
-            <a href="#courses">
-              Digital Marketing
-            </a>
-
-            <a href="#courses">
-              UI/UX Design
-            </a>
-
-            <a href="#courses">
-              Data Analytics
-            </a>
-
-            <a href="#courses">
-              All Courses
-            </a>
+            {visibleFooterCourses.map((item, index) => <a href={item.url || "#courses"} key={`${item.label}-${index}`} data-cms-path={JSON.stringify(["footerCourses", index, "url"])} data-cms-kind="url" data-cms-label="Footer course URL"><span data-cms-path={JSON.stringify(["footerCourses", index, "label"])} data-cms-kind="text" data-cms-label="Footer course label">{item.label}</span></a>)}
 
           </div>
 
@@ -1125,17 +1008,17 @@ function LandingPage() {
               Support
             </h4>
 
-            <a href="mailto:help@primeeasylearn.com">
+            <a href={`mailto:${cms.supportEmail || "help@primeeasylearn.com"}`} data-cms-path={JSON.stringify(["supportEmail"])} data-cms-kind="text" data-cms-label="Support email">
               <Mail size={13} />
               {cms.supportEmail || "help@primeeasylearn.com"}
             </a>
 
-            <a href="tel:+919876543210">
+            <a href={`tel:${cms.phone || "+919876543210"}`} data-cms-path={JSON.stringify(["phone"])} data-cms-kind="text" data-cms-label="Support phone">
               <MessageCircle size={13} />
               {cms.phone || "+91 98765 43210"}
             </a>
 
-            <span>
+            <span data-cms-path={JSON.stringify(["address"])} data-cms-kind="text" data-cms-label="Office address">
               <MapPin size={13} />
               {cms.address || "Gaya, Bihar, India"}
             </span>
@@ -1150,31 +1033,19 @@ function LandingPage() {
 
             <div className="pel-socials">
 
-              <a
-                href="#"
-                aria-label="Facebook"
-              >
+              <a href={cms.socialLinks?.[0]?.url || "#"} data-cms-path={JSON.stringify(["socialLinks", 0, "url"])} data-cms-kind="url" data-cms-label="Facebook URL" aria-label={cms.socialLinks?.[0]?.label || "Facebook"}>
                 <Facebook size={17} />
               </a>
 
-              <a
-                href="#"
-                aria-label="Instagram"
-              >
+              <a href={cms.socialLinks?.[1]?.url || "#"} data-cms-path={JSON.stringify(["socialLinks", 1, "url"])} data-cms-kind="url" data-cms-label="Instagram URL" aria-label={cms.socialLinks?.[1]?.label || "Instagram"}>
                 <Instagram size={17} />
               </a>
 
-              <a
-                href="#"
-                aria-label="YouTube"
-              >
+              <a href={cms.socialLinks?.[2]?.url || "#"} data-cms-path={JSON.stringify(["socialLinks", 2, "url"])} data-cms-kind="url" data-cms-label="YouTube URL" aria-label={cms.socialLinks?.[2]?.label || "YouTube"}>
                 <Youtube size={17} />
               </a>
 
-              <a
-                href="#"
-                aria-label="LinkedIn"
-              >
+              <a href={cms.socialLinks?.[3]?.url || "#"} data-cms-path={JSON.stringify(["socialLinks", 3, "url"])} data-cms-kind="url" data-cms-label="LinkedIn URL" aria-label={cms.socialLinks?.[3]?.label || "LinkedIn"}>
                 <Linkedin size={17} />
               </a>
 
@@ -1186,30 +1057,12 @@ function LandingPage() {
 
         <div className="pel-container pel-footer-bottom">
 
-          <span>
+          <span data-cms-path={JSON.stringify(["footerCopyright"])} data-cms-kind="text" data-cms-label="Copyright text">
             © 2026 Prime Easy Learn Training Institute.
             All rights reserved.
           </span>
 
-          <div>
-
-            <a href="#">
-              Privacy Policy
-            </a>
-
-            <i>|</i>
-
-            <a href="#">
-              Terms &amp; Conditions
-            </a>
-
-            <i>|</i>
-
-            <a href="#">
-              Sitemap
-            </a>
-
-          </div>
+          <div>{(cms.footerLegalLinks || []).map((item, index) => <span key={`${item.label}-${index}`}><a href={item.url || "#"} data-cms-path={JSON.stringify(["footerLegalLinks", index, "url"])} data-cms-kind="url" data-cms-label="Legal link URL"><span data-cms-path={JSON.stringify(["footerLegalLinks", index, "label"])} data-cms-kind="text" data-cms-label="Legal link label">{item.label}</span></a>{index < cms.footerLegalLinks.length - 1 && <i>|</i>}</span>)}</div>
 
         </div>
 
@@ -1221,21 +1074,49 @@ function LandingPage() {
 
 function EditableLanding({ cms }) {
   const sections = Array.isArray(cms.sections) ? cms.sections : [];
+  const headerNav = Array.isArray(cms.headerNav) ? cms.headerNav : sections.filter((section) => section.navLabel || section.title).map((section, index) => ({ label: section.navLabel || section.title, url: `#editable-section-${index}` }));
+  const footerLinks = Array.isArray(cms.footerLinks) ? cms.footerLinks : [];
   return <div className="editable-landing" style={{ "--editable-brand": cms.primaryColor || "#1769ff", "--editable-accent": cms.accentColor || "#f59a23", "--editable-bg": cms.backgroundColor || "#f8faff", "--editable-text": cms.textColor || "#172033" }}>
-    <header className="editable-landing__header"><a href="#top"><img src={cms.logo?.url || logoReference} alt={cms.organization || "Brand"} /><b>{cms.organization || "Prime Easy Learn"}</b></a><nav>{sections.map((section, index) => <a key={`${section.title || section.type}-${index}`} href={`#editable-section-${index}`}>{section.navLabel || section.title || section.type}</a>)}</nav><Link to="/login/student">{cms.headerLoginText || "Learner login"}</Link></header>
-    <main id="top">{sections.map((section, index) => <section className={`editable-landing__section editable-landing__section--${section.type || "content"}`} style={{ backgroundColor: section.backgroundColor || undefined, color: section.textColor || undefined }} id={`editable-section-${index}`} key={`${section.type}-${index}`}>
+    <header className="editable-landing__header"><a href="#top"><img data-cms-path={JSON.stringify(["logo", "url"])} data-cms-kind="image" data-cms-label="Header logo" src={cms.logo?.url || logoReference} alt={cms.organization || "Brand"} /><b data-cms-path={JSON.stringify(["organization"])} data-cms-kind="text" data-cms-label="Organization name">{cms.organization || "Prime Easy Learn"}</b></a><nav>{headerNav.map((item, index) => <a data-cms-path={JSON.stringify(["headerNav", index, "url"])} data-cms-kind="url" data-cms-label={`Navigation link ${index + 1} URL`} key={`${item.label}-${index}`} href={item.url || "#"}><span data-cms-path={JSON.stringify(["headerNav", index, "label"])} data-cms-kind="text" data-cms-label={`Navigation link ${index + 1} label`}>{item.label}</span></a>)}</nav><a data-cms-path={JSON.stringify(["headerLoginUrl"])} data-cms-kind="url" data-cms-label="Header button URL" href={cms.headerLoginUrl || "/login/student"}><span data-cms-path={JSON.stringify(["headerLoginText"])} data-cms-kind="text" data-cms-label="Header button text">{cms.headerLoginText || "Learner login"}</span></a></header>
+    <main id="top">{sections.map((section, index) => {
+      const collectionKey = section.source || (section.type === "courses" ? "courses" : section.type === "videos" ? "videos" : section.type === "testimonials" ? "testimonials" : "");
+      const sourceItems = collectionKey ? cms[collectionKey] : null;
+      const manualItems = Array.isArray(section.items) && section.items.length > 0;
+      const items = manualItems ? section.items : Array.isArray(sourceItems) ? sourceItems : [];
+      const title = section.title;
+      const description = section.description;
+      const defaultImages = section.type === "courses" ? [courseWeb, courseMarketing, courseDesign, courseData] : section.type === "videos" ? [videoWeb, videoMarketing, videoDesign, videoData] : section.type === "testimonials" ? [avatarPriya, avatarRahul, avatarSneha] : [];
+      const sectionImage = section.image?.url || section.image || (section.type === "hero" ? (cms.heroImage?.url || cms.heroImage || heroVisual) : section.navLabel === "About Us" ? trainerVisual : "");
+      const path = ["sections", index];
+      return <section data-cms-path={JSON.stringify([...path, "backgroundColor"])} data-cms-kind="color" data-cms-label={`${section.title || section.type || "Section"} background color`} className={`editable-landing__section editable-landing__section--${section.type || "content"}`} style={{ backgroundColor: section.backgroundColor || undefined, color: section.textColor || undefined }} id={section.anchor || `editable-section-${index}`} key={`${section.type}-${index}`}>
       <div className="editable-landing__inner">
-        {section.image && <img className="editable-landing__image" src={section.image} alt={section.imageAlt || ""} />}
-        <div className="editable-landing__copy">{section.eyebrow && <span>{section.eyebrow}</span>}{section.title && <h1>{section.title}</h1>}{section.description && <p>{section.description}</p>}{section.ctaText && <a className="editable-landing__cta" href={section.ctaHref || "/login/student"}>{section.ctaText}</a>}</div>
-        {section.video && <video className="editable-landing__video" src={section.video} poster={section.videoPoster || section.image} controls preload="metadata" />}
-        {Array.isArray(section.items) && <div className="editable-landing__items">{section.items.map((item, itemIndex) => <article key={`${item.title || item.name}-${itemIndex}`}>{item.image && <img src={item.image} alt={item.title || ""} />}{item.video && <video src={item.video} poster={item.image} controls preload="metadata" />}{item.title && <h2>{item.title}</h2>}{item.name && !item.title && <h2>{item.name}</h2>}{item.description && <p>{item.description}</p>}{item.text && <p>{item.text}</p>}{item.meta && <small>{item.meta}</small>}{item.price && <strong>{item.price}</strong>}{item.ctaText && <a className="editable-landing__cta" href={item.ctaHref || "/login/student"}>{item.ctaText}</a>}</article>)}</div>}
+        {sectionImage && <img data-cms-path={JSON.stringify([...path, "image"])} data-cms-kind="image" data-cms-label={`${section.title || "Section"} image`} className="editable-landing__image" src={sectionImage} alt={section.imageAlt || ""} />}
+        <div className="editable-landing__copy">{section.eyebrow && <span data-cms-path={JSON.stringify([...path, "eyebrow"])} data-cms-kind="text" data-cms-label="Section eyebrow">{section.eyebrow}</span>}{title && <h1 data-cms-path={JSON.stringify([...path, "title"])} data-cms-kind="text" data-cms-label="Section heading">{title}</h1>}{description && <p data-cms-path={JSON.stringify([...path, "description"])} data-cms-kind="textarea" data-cms-label="Section description">{description}</p>}{(section.ctaText || section.buttonLabel) && <a data-cms-path={JSON.stringify([...path, section.ctaText ? "ctaHref" : "buttonUrl"])} data-cms-kind="url" data-cms-label="Button URL" className="editable-landing__cta" href={section.ctaHref || section.buttonUrl || "/login/student"}><span data-cms-path={JSON.stringify([...path, section.ctaText ? "ctaText" : "buttonLabel"])} data-cms-kind="text" data-cms-label="Button text">{section.ctaText || section.buttonLabel}</span></a>}{section.secondaryCtaText && <a data-cms-path={JSON.stringify([...path, "secondaryCtaHref"])} data-cms-kind="url" data-cms-label="Second button URL" className="editable-landing__cta" href={section.secondaryCtaHref || "#"}><span data-cms-path={JSON.stringify([...path, "secondaryCtaText"])} data-cms-kind="text" data-cms-label="Second button text">{section.secondaryCtaText}</span></a>}</div>
+        {(section.video || section.mediaUrl) && <video data-cms-path={JSON.stringify([...path, section.video ? "video" : "mediaUrl"])} data-cms-kind="video" data-cms-label="Section video" className="editable-landing__video" src={section.video || section.mediaUrl} poster={section.videoPoster || section.image?.url || section.image} controls preload="metadata" />}
+        {items.length > 0 && <div className="editable-landing__items">{items.map((item, itemIndex) => {
+          const itemPath = manualItems ? [...path, "items", itemIndex] : [collectionKey, itemIndex];
+          const image = item.image?.url || item.image || defaultImages[itemIndex % Math.max(defaultImages.length, 1)];
+          return <article key={`${item.title || item.name}-${itemIndex}`} data-cms-path={JSON.stringify(itemPath)} data-cms-kind="section" data-cms-label={`${item.title || item.name || "Card"} card`} style={{ backgroundColor: item.backgroundColor || undefined, color: item.textColor || undefined }}>
+            {image && <img data-cms-path={JSON.stringify([...itemPath, "image"])} data-cms-kind="image" data-cms-label="Card image" src={image} alt={item.imageAlt || item.title || item.name || ""} />}
+            {(item.video || item.mediaUrl || item.url && section.type === "videos") && <video data-cms-path={JSON.stringify([...itemPath, item.video ? "video" : item.mediaUrl ? "mediaUrl" : "url"])} data-cms-kind="video" data-cms-label="Card video" src={item.video || item.mediaUrl || item.url} poster={item.videoPoster || item.thumbnail?.url || item.thumbnail || image} controls preload="metadata" />}
+            {item.category && <small data-cms-path={JSON.stringify([...itemPath, "category"])} data-cms-kind="text" data-cms-label="Category">{item.category}</small>}
+            {item.title && <h2 data-cms-path={JSON.stringify([...itemPath, "title"])} data-cms-kind="text" data-cms-label="Card title">{item.title}</h2>}
+            {item.name && !item.title && <h2 data-cms-path={JSON.stringify([...itemPath, "name"])} data-cms-kind="text" data-cms-label="Name">{item.name}</h2>}
+            {item.description && <p data-cms-path={JSON.stringify([...itemPath, "description"])} data-cms-kind="textarea" data-cms-label="Card description">{item.description}</p>}
+            {item.text && <p data-cms-path={JSON.stringify([...itemPath, "text"])} data-cms-kind="textarea" data-cms-label="Card text">{item.text}</p>}
+            {item.quote && <p data-cms-path={JSON.stringify([...itemPath, "quote"])} data-cms-kind="textarea" data-cms-label="Testimonial">{item.quote}</p>}
+            {item.meta && <small data-cms-path={JSON.stringify([...itemPath, "meta"])} data-cms-kind="text" data-cms-label="Details">{item.meta}</small>}
+            {item.duration && <small data-cms-path={JSON.stringify([...itemPath, "duration"])} data-cms-kind="text" data-cms-label="Duration">{item.duration}</small>}
+            {item.role && <small data-cms-path={JSON.stringify([...itemPath, "role"])} data-cms-kind="text" data-cms-label="Role">{item.role}</small>}
+            {item.rating && <small data-cms-path={JSON.stringify([...itemPath, "rating"])} data-cms-kind="text" data-cms-label="Rating">{item.rating}</small>}
+            {item.price && <strong data-cms-path={JSON.stringify([...itemPath, "price"])} data-cms-kind="text" data-cms-label="Price">{item.price}</strong>}
+            {(item.ctaText || item.buttonLabel || section.type === "courses") && <a data-cms-path={JSON.stringify([...itemPath, item.ctaText ? "ctaHref" : "url"])} data-cms-kind="url" data-cms-label="Card button URL" className="editable-landing__cta" href={item.ctaHref || item.buttonUrl || item.url || "/login/student"}><span data-cms-path={JSON.stringify([...itemPath, item.ctaText ? "ctaText" : "buttonLabel"])} data-cms-kind="text" data-cms-label="Card button text">{item.ctaText || item.buttonLabel || "View Course"}</span></a>}
+          </article>;
+        })}</div>}
       </div>
-    </section>)}
-    {cms.courses?.length > 0 && <section className="editable-landing__section editable-landing__section--cards"><div className="editable-landing__inner"><div className="editable-landing__copy"><span>Courses</span><h1>{cms.coursesTitle || "Featured courses"}</h1>{cms.coursesDescription && <p>{cms.coursesDescription}</p>}</div><div className="editable-landing__items">{cms.courses.map((item, index) => <article key={"cms-course-" + index}>{item.image && <img src={item.image?.url || item.image} alt={item.title || ""} />}{item.title && <h2>{item.title}</h2>}{item.description && <p>{item.description}</p>}{item.meta && <small>{item.meta}</small>}{item.price && <strong>{item.price}</strong>}{item.ctaText && <a className="editable-landing__cta" href={item.url || item.ctaHref || "/login/student"}>{item.ctaText}</a>}</article>)}</div></div></section>}
-    {cms.videos?.length > 0 && <section className="editable-landing__section editable-landing__section--media"><div className="editable-landing__inner"><div className="editable-landing__copy"><span>Watch</span><h1>{cms.videosTitle || "Featured videos"}</h1>{cms.videosDescription && <p>{cms.videosDescription}</p>}</div><div className="editable-landing__items">{cms.videos.map((item, index) => <article key={"cms-video-" + index}>{(item.url || item.video) && <video src={item.url || item.video} poster={item.thumbnail?.url || item.thumbnail || item.image?.url || item.image} controls preload="metadata" />}{item.title && <h2>{item.title}</h2>}{item.description && <p>{item.description}</p>}</article>)}</div></div></section>}
-    {cms.testimonials?.length > 0 && <section className="editable-landing__section editable-landing__section--testimonials"><div className="editable-landing__inner"><div className="editable-landing__copy"><span>Student stories</span><h1>{cms.testimonialsTitle || "What learners say"}</h1>{cms.testimonialsDescription && <p>{cms.testimonialsDescription}</p>}</div><div className="editable-landing__items">{cms.testimonials.map((item, index) => <article key={"cms-testimonial-" + index}>{item.image && <img src={item.image?.url || item.image} alt={item.name || ""} />}{item.quote || item.text ? <p>{item.quote || item.text}</p> : null}{item.name && <h2>{item.name}</h2>}{item.role && <small>{item.role}</small>}</article>)}</div></div></section>}
+    </section>; })}
     </main>
-    <footer className="editable-landing__footer">{cms.footerDescription || cms.organization || "Prime Easy Learn"}{cms.supportEmail && <a href={`mailto:${cms.supportEmail}`}>{cms.supportEmail}</a>}{cms.phone && <a href={`tel:${cms.phone}`}>{cms.phone}</a>}</footer>
+    <footer className="editable-landing__footer"><span data-cms-path={JSON.stringify(["footerDescription"])} data-cms-kind="text" data-cms-label="Footer text">{cms.footerDescription || cms.organization || "Prime Easy Learn"}</span>{footerLinks.map((item, index) => <a data-cms-path={JSON.stringify(["footerLinks", index, "url"])} data-cms-kind="url" data-cms-label={`Footer link ${index + 1} URL`} key={`${item.label}-${index}`} href={item.url || "#"}><span data-cms-path={JSON.stringify(["footerLinks", index, "label"])} data-cms-kind="text" data-cms-label={`Footer link ${index + 1} label`}>{item.label}</span></a>)}{cms.supportEmail && <a data-cms-path={JSON.stringify(["supportEmail"])} data-cms-kind="text" data-cms-label="Support email" href={`mailto:${cms.supportEmail}`}>{cms.supportEmail}</a>}{cms.phone && <a data-cms-path={JSON.stringify(["phone"])} data-cms-kind="text" data-cms-label="Phone" href={`tel:${cms.phone}`}>{cms.phone}</a>}</footer>
   </div>;
 }
 
